@@ -6,10 +6,12 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YouTube @Handle Extractor</title>
 <style>
-body{font-family:Arial,sans-serif;background:#101827;color:white;padding:20px;max-width:650px;margin:auto}
+*{box-sizing:border-box}
+body{font-family:Arial,sans-serif;background:#101827;color:white;padding:20px;max-width:680px;margin:auto}
 .card{background:#1d293d;padding:20px;border-radius:14px;margin:15px 0}
-input,textarea{width:100%;box-sizing:border-box;padding:13px;margin:8px 0;background:#0c1425;color:white;border:1px solid #526078;border-radius:8px}
-button{padding:14px;border:0;border-radius:9px;background:#ff334b;color:white;font-weight:bold;margin:8px 0;width:100%}
+input,textarea{width:100%;padding:13px;margin:8px 0;background:#0c1425;color:white;border:1px solid #526078;border-radius:8px;font:inherit}
+button{padding:14px;border:0;border-radius:9px;background:#ff334b;color:white;font-weight:bold;margin:8px 0;width:100%;cursor:pointer}
+button:disabled{opacity:.5}
 .copy{background:#28bd83;color:#062719}
 small{color:#bac6d8;line-height:1.6}
 .batch{border:1px solid #526078;border-radius:10px;padding:12px;margin:14px 0}
@@ -21,10 +23,10 @@ small{color:#bac6d8;line-height:1.6}
 
 <div class="card">
 <h3>1. API Key</h3>
-<input id="key" type="password" placeholder="Paste Google API key">
+<input id="key" type="password" autocomplete="off" placeholder="Paste Google API key">
 <h3>2. YouTube Video</h3>
 <input id="video" placeholder="Paste YouTube video URL">
-<button onclick="extract()">Extract commenters and replies</button>
+<button id="extractBtn" onclick="extract()">Extract commenters and replies</button>
 <p id="status">Ready.</p>
 <p id="counts">0 handles found</p>
 </div>
@@ -46,194 +48,228 @@ small{color:#bac6d8;line-height:1.6}
 <textarea id="missing" rows="5" readonly></textarea>
 </div>
 
-<small>Uses YouTube's official API. Only actual @handles returned by YouTube are included. Some channels may not expose a retrievable handle.</small>
+<small>The original video's channel is excluded, including if it comments or replies. Only handles available through YouTube's API can be retrieved. A blank line separates each username.</small>
 
 <script>
 function getId(s){
-s=s.trim();
-if(/^[\w-]{11}$/.test(s))return s;
-try{
-let u=new URL(s);
-if(u.hostname.includes("youtu.be"))return u.pathname.split("/").filter(Boolean)[0];
-if(u.searchParams.get("v"))return u.searchParams.get("v");
-let m=u.pathname.match(/\/(shorts|embed|live)\/([\w-]{11})/);
-return m?m[2]:null;
-}catch(e){return null}
+  s=s.trim();
+  if(/^[\w-]{11}$/.test(s)) return s;
+  try{
+    const u=new URL(s);
+    if(u.hostname.includes("youtu.be")) return u.pathname.split("/").filter(Boolean)[0]||null;
+    if(u.searchParams.get("v")) return u.searchParams.get("v");
+    const m=u.pathname.match(/\/(shorts|embed|live)\/([\w-]{11})/);
+    return m?m[2]:null;
+  }catch(e){return null}
 }
 
 async function request(endpoint,params,key){
-let u=new URL("https://www.googleapis.com/youtube/v3/"+endpoint);
-Object.entries({...params,key}).forEach(([k,v])=>u.searchParams.set(k,v));
-let r=await fetch(u);
-let d=await r.json();
-if(!r.ok)throw Error(d.error?.message||"YouTube API request failed");
-return d;
+  const u=new URL("https://www.googleapis.com/youtube/v3/"+endpoint);
+  Object.entries({...params,key}).forEach(([k,v])=>u.searchParams.set(k,v));
+  const r=await fetch(u);
+  const d=await r.json();
+  if(!r.ok) throw Error(d.error?.message||"YouTube API request failed");
+  return d;
 }
 
 function renderBatches(found){
-const container=document.getElementById("batches");
-container.innerHTML="";
-const total=Math.ceil(found.length/50);
+  const container=document.getElementById("batches");
+  container.innerHTML="";
+  const total=Math.ceil(found.length/50);
+  document.getElementById("batchCount").textContent=
+    total+" batches created | Up to 50 usernames per batch.";
 
-document.getElementById("batchCount").textContent=
-total+" batches created | 50 usernames per batch (last batch may contain fewer).";
+  for(let i=0;i<total;i++){
+    const group=found.slice(i*50,(i+1)*50);
+    const section=document.createElement("div");
+    section.className="batch";
 
-for(let i=0;i<total;i++){
-const group=found.slice(i*50,(i+1)*50);
-const section=document.createElement("div");
-section.className="batch";
+    const heading=document.createElement("h4");
+    heading.textContent="Batch "+(i+1)+" — "+group.length+" usernames";
 
-const heading=document.createElement("h4");
-heading.textContent="Batch "+(i+1)+" — "+group.length+" usernames";
+    const area=document.createElement("textarea");
+    area.rows=7;
+    area.readOnly=true;
+    area.value=group.join("\n\n");
 
-const area=document.createElement("textarea");
-area.rows=7;
-area.readOnly=true;
-area.value=group.join("\n");
+    const btn=document.createElement("button");
+    btn.className="copy";
+    btn.textContent="COPY BATCH "+(i+1);
+    btn.addEventListener("click",()=>copyText(group.join("\n\n"),"Batch "+(i+1)+" copied!"));
 
-const btn=document.createElement("button");
-btn.className="copy";
-btn.textContent="COPY BATCH "+(i+1);
-btn.addEventListener("click",()=>copyText(group.join("\n"),"Batch "+(i+1)+" copied!"));
+    section.append(heading,area,btn);
+    container.appendChild(section);
+  }
 
-section.appendChild(heading);
-section.appendChild(area);
-section.appendChild(btn);
-container.appendChild(section);
-}
+  if(!total) document.getElementById("batchCount").textContent="No available handles found.";
 }
 
 async function extract(){
-let key=document.getElementById("key").value.trim();
-let id=getId(document.getElementById("video").value);
-let status=document.getElementById("status");
-let output=document.getElementById("handles");
-let missing=document.getElementById("missing");
-let button=document.querySelector("button");
+  const key=document.getElementById("key").value.trim();
+  const id=getId(document.getElementById("video").value);
+  const status=document.getElementById("status");
+  const output=document.getElementById("handles");
+  const missing=document.getElementById("missing");
+  const button=document.getElementById("extractBtn");
 
-if(!key||!id){
-status.textContent="Enter your API key and a valid video URL.";
-return;
-}
+  if(!key||!id){
+    status.textContent="Enter your API key and a valid video URL.";
+    return;
+  }
 
-button.disabled=true;
-output.value="";
-missing.value="";
-document.getElementById("batches").innerHTML="";
-document.getElementById("batchCount").textContent="Extracting...";
+  button.disabled=true;
+  output.value="";
+  missing.value="";
+  document.getElementById("counts").textContent="Extracting...";
+  document.getElementById("batches").innerHTML="";
+  document.getElementById("batchCount").textContent="Extracting...";
 
-let channels=new Map(),top=0,replies=0;
+  const channels=new Map();
+  let top=0,replies=0,ownerId=null;
 
-try{
-status.textContent="Reading comments...";
-let token="";
+  try{
+    status.textContent="Identifying original channel...";
 
-do{
-let d=await request("commentThreads",{
-part:"snippet",
-videoId:id,
-maxResults:100,
-...(token?{pageToken:token}:{})
-},key);
+    const videoData=await request("videos",{
+      part:"snippet",
+      id:id
+    },key);
 
-for(let t of d.items||[]){
-top++;
-let c=t.snippet.topLevelComment.snippet;
-let cid=c.authorChannelId?.value;
+    if(!videoData.items||!videoData.items.length){
+      throw Error("Video not found or unavailable.");
+    }
 
-if(cid&&!channels.has(cid))channels.set(cid,c.authorChannelUrl||"");
+    ownerId=videoData.items[0].snippet.channelId;
 
-let rt="";
-do{
-let total=t.snippet.totalReplyCount||0;
-if(!total)break;
+    status.textContent="Reading comments and replies...";
+    let token="";
 
-let rd=await request("comments",{
-part:"snippet",
-parentId:t.id,
-maxResults:100,
-...(rt?{pageToken:rt}:{})
-},key);
+    do{
+      const d=await request("commentThreads",{
+        part:"snippet",
+        videoId:id,
+        maxResults:100,
+        ...(token?{pageToken:token}:{})
+      },key);
 
-for(let reply of rd.items||[]){
-replies++;
-let s=reply.snippet;
-let rid=s.authorChannelId?.value;
-if(rid&&!channels.has(rid))channels.set(rid,s.authorChannelUrl||"");
-}
+      for(const t of d.items||[]){
+        top++;
+        const c=t.snippet.topLevelComment.snippet;
+        const cid=c.authorChannelId?.value;
 
-rt=rd.nextPageToken||"";
-status.textContent="Reading comments and replies...";
-}while(rt);
-}
+        if(cid&&cid!==ownerId&&!channels.has(cid)){
+          channels.set(cid,c.authorChannelUrl||"");
+        }
 
-token=d.nextPageToken||"";
-}while(token);
+        let rt="";
 
-status.textContent="Looking up actual @handles...";
+        do{
+          if(!(t.snippet.totalReplyCount||0)) break;
 
-let ids=[...channels.keys()],found=[],notFound=[];
+          const rd=await request("comments",{
+            part:"snippet",
+            parentId:t.id,
+            maxResults:100,
+            ...(rt?{pageToken:rt}:{})
+          },key);
 
-for(let i=0;i<ids.length;i+=50){
-let batch=ids.slice(i,i+50);
-let d=await request("channels",{
-part:"snippet",
-id:batch.join(",")
-},key);
+          for(const reply of rd.items||[]){
+            replies++;
+            const s=reply.snippet;
+            const rid=s.authorChannelId?.value;
 
-let returned=new Set();
+            if(rid&&rid!==ownerId&&!channels.has(rid)){
+              channels.set(rid,s.authorChannelUrl||"");
+            }
+          }
 
-for(let ch of d.items||[]){
-returned.add(ch.id);
-let custom=ch.snippet.customUrl||"";
-let match=custom.match(/@[\w.-]+/);
+          rt=rd.nextPageToken||"";
+          status.textContent="Reading comments and replies...";
+        }while(rt);
+      }
 
-if(match)found.push(match[0]);
-else notFound.push(channels.get(ch.id)||ch.id);
-}
+      token=d.nextPageToken||"";
+    }while(token);
 
-for(let cid of batch){
-if(!returned.has(cid))notFound.push(channels.get(cid)||cid);
-}
-}
+    status.textContent="Looking up actual @handles...";
 
-found=[...new Set(found)];
+    const ids=[...channels.keys()];
+    const found=[],notFound=[];
 
-output.value=found.join("\n");
-missing.value=[...new Set(notFound)].join("\n");
+    for(let i=0;i<ids.length;i+=50){
+      const batch=ids.slice(i,i+50);
 
-renderBatches(found);
+      const d=await request("channels",{
+        part:"snippet",
+        id:batch.join(",")
+      },key);
 
-document.getElementById("counts").textContent=
-found.length+" unique @handles found | "+top+
-" comments | "+replies+" replies";
+      const returned=new Set();
 
-status.textContent="Extraction complete!";
-}catch(e){
-status.textContent="Error: "+e.message;
-}finally{
-button.disabled=false;
-}
+      for(const ch of d.items||[]){
+        returned.add(ch.id);
+
+        if(ch.id===ownerId) continue;
+
+        const custom=ch.snippet.customUrl||"";
+        const match=custom.match(/@[\w.-]+/);
+
+        if(match){
+          found.push(match[0]);
+        }else{
+          notFound.push(channels.get(ch.id)||ch.id);
+        }
+      }
+
+      for(const cid of batch){
+        if(cid!==ownerId&&!returned.has(cid)){
+          notFound.push(channels.get(cid)||cid);
+        }
+      }
+    }
+
+    const unique=[...new Set(found)];
+
+    output.value=unique.join("\n\n");
+    missing.value=[...new Set(notFound)].join("\n\n");
+
+    renderBatches(unique);
+
+    document.getElementById("counts").textContent=
+      unique.length+" unique @handles found | "+
+      top+" comments | "+replies+" replies";
+
+    status.textContent="Extraction complete! Original channel excluded.";
+
+  }catch(e){
+    status.textContent="Error: "+e.message;
+  }finally{
+    button.disabled=false;
+  }
 }
 
 async function copyText(text,message){
-try{
-await navigator.clipboard.writeText(text);
-document.getElementById("status").textContent=message;
-}catch(e){
-let area=document.createElement("textarea");
-area.value=text;
-document.body.appendChild(area);
-area.select();
-let success=document.execCommand("copy");
-area.remove();
-document.getElementById("status").textContent=
-success?message:"Copy failed. Please try again.";
-}
+  try{
+    await navigator.clipboard.writeText(text);
+    document.getElementById("status").textContent=message;
+  }catch(e){
+    const area=document.createElement("textarea");
+    area.value=text;
+    document.body.appendChild(area);
+    area.select();
+    const success=document.execCommand("copy");
+    area.remove();
+
+    document.getElementById("status").textContent=
+      success?message:"Copy failed. Please try again.";
+  }
 }
 
 function copyHandles(){
-copyText(document.getElementById("handles").value,"All handles copied!");
+  copyText(
+    document.getElementById("handles").value,
+    "All handles copied!"
+  );
 }
 </script>
 </body>
