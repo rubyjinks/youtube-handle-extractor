@@ -1,0 +1,123 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>YouTube @Handle Extractor</title>
+<style>
+body{font-family:Arial,sans-serif;background:#101827;color:white;padding:20px;max-width:650px;margin:auto}
+.card{background:#1d293d;padding:20px;border-radius:14px;margin:15px 0}
+input,textarea{width:100%;box-sizing:border-box;padding:13px;margin:8px 0;background:#0c1425;color:white;border:1px solid #526078;border-radius:8px}
+button{padding:14px;border:0;border-radius:9px;background:#ff334b;color:white;font-weight:bold;margin:8px 0;width:100%}
+.copy{background:#28bd83;color:#062719}
+small{color:#bac6d8;line-height:1.6}
+</style>
+</head>
+<body>
+<h2>▶ YouTube @Handle Extractor</h2>
+<div class="card">
+<h3>1. API Key</h3>
+<input id="key" type="password" placeholder="Paste Google API key">
+<h3>2. YouTube Video</h3>
+<input id="video" placeholder="Paste YouTube video URL">
+<button onclick="extract()">Extract commenters and replies</button>
+<p id="status">Ready.</p>
+<p id="counts">0 handles found</p>
+</div>
+<div class="card">
+<h3>Available @Handles</h3>
+<textarea id="handles" rows="10" readonly></textarea>
+<button class="copy" onclick="copyHandles()">COPY ALL @HANDLES</button>
+<h3>Handles unavailable</h3>
+<textarea id="missing" rows="5" readonly></textarea>
+</div>
+<small>Uses YouTube's official API. Only actual @handles returned by YouTube are included. Some channels may not expose a retrievable handle.</small>
+<script>
+function getId(s){
+s=s.trim();
+if(/^[\w-]{11}$/.test(s))return s;
+try{
+let u=new URL(s);
+if(u.hostname.includes("youtu.be"))return u.pathname.split("/").filter(Boolean)[0];
+if(u.searchParams.get("v"))return u.searchParams.get("v");
+let m=u.pathname.match(/\/(shorts|embed|live)\/([\w-]{11})/);
+return m?m[2]:null;
+}catch(e){return null}
+}
+async function request(endpoint,params,key){
+let u=new URL("https://www.googleapis.com/youtube/v3/"+endpoint);
+Object.entries({...params,key}).forEach(([k,v])=>u.searchParams.set(k,v));
+let r=await fetch(u);
+let d=await r.json();
+if(!r.ok)throw Error(d.error?.message||"YouTube API request failed");
+return d;
+}
+async function extract(){
+let key=document.getElementById("key").value.trim();
+let id=getId(document.getElementById("video").value);
+let status=document.getElementById("status");
+let output=document.getElementById("handles");
+let missing=document.getElementById("missing");
+let button=document.querySelector("button");
+if(!key||!id){status.textContent="Enter your API key and a valid video URL.";return;}
+button.disabled=true;
+output.value="";missing.value="";
+let channels=new Map(),top=0,replies=0;
+try{
+status.textContent="Reading comments...";
+let token="";
+do{
+let d=await request("commentThreads",{part:"snippet",videoId:id,maxResults:100,...(token?{pageToken:token}:{})},key);
+for(let t of d.items||[]){
+top++;
+let c=t.snippet.topLevelComment.snippet;
+let cid=c.authorChannelId?.value;
+if(cid&&!channels.has(cid))channels.set(cid,c.authorChannelUrl||"");
+let rt="";
+do{
+let total=t.snippet.totalReplyCount||0;
+if(!total)break;
+let rd=await request("comments",{part:"snippet",parentId:t.id,maxResults:100,...(rt?{pageToken:rt}:{})},key);
+for(let reply of rd.items||[]){
+replies++;
+let s=reply.snippet, rid=s.authorChannelId?.value;
+if(rid&&!channels.has(rid))channels.set(rid,s.authorChannelUrl||"");
+}
+rt=rd.nextPageToken||"";
+status.textContent="Reading comments and replies...";
+}while(rt);
+}
+token=d.nextPageToken||"";
+}while(token);
+status.textContent="Looking up actual @handles...";
+let ids=[...channels.keys()],found=[],notFound=[];
+for(let i=0;i<ids.length;i+=50){
+let batch=ids.slice(i,i+50);
+let d=await request("channels",{part:"snippet",id:batch.join(",")},key);
+let returned=new Set();
+for(let ch of d.items||[]){
+returned.add(ch.id);
+let custom=ch.snippet.customUrl||"";
+let match=custom.match(/@[\w.-]+/);
+if(match)found.push(match[0]);
+else notFound.push(channels.get(ch.id)||ch.id);
+}
+for(let cid of batch)if(!returned.has(cid))notFound.push(channels.get(cid)||cid);
+}
+found=[...new Set(found)];
+document.getElementById("handles").value=found.join("\n");
+document.getElementById("missing").value=[...new Set(notFound)].join("\n");
+document.getElementById("counts").textContent=found.length+" unique @handles found | "+top+" comments | "+replies+" replies";
+status.textContent="Extraction complete!";
+}catch(e){status.textContent="Error: "+e.message;}
+finally{button.disabled=false;}
+}
+async function copyHandles(){
+let text=document.getElementById("handles").value;
+try{await navigator.clipboard.writeText(text);document.getElementById("status").textContent="Handles copied!";}
+catch(e){document.getElementById("handles").select();document.execCommand("copy");document.getElementById("status").textContent="Copy attempted. Check clipboard.";}
+}
+</script>
+</body>
+</html>
