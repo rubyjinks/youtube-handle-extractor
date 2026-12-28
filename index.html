@@ -22,9 +22,7 @@ small{color:#bac6d8;line-height:1.6}
 <h2>▶ YouTube @Handle Extractor</h2>
 
 <div class="card">
-<h3>1. API Key</h3>
-<input id="key" type="password" autocomplete="off" placeholder="Paste Google API key">
-<h3>2. YouTube Video</h3>
+<h3>YouTube Video</h3>
 <input id="video" placeholder="Paste YouTube video URL">
 <button id="extractBtn" onclick="extract()">Extract commenters and replies</button>
 <p id="status">Ready.</p>
@@ -51,6 +49,8 @@ small{color:#bac6d8;line-height:1.6}
 <small>The original video's channel is excluded, including if it comments or replies. Only handles available through YouTube's API can be retrieved. A blank line separates each username.</small>
 
 <script>
+const WORKER_URL="https://youtube-extractor-api.reubenmordecai98.workers.dev";
+
 function getId(s){
   s=s.trim();
   if(/^[\w-]{11}$/.test(s)) return s;
@@ -63,12 +63,13 @@ function getId(s){
   }catch(e){return null}
 }
 
-async function request(endpoint,params,key){
-  const u=new URL("https://www.googleapis.com/youtube/v3/"+endpoint);
-  Object.entries({...params,key}).forEach(([k,v])=>u.searchParams.set(k,v));
+async function request(endpoint,params){
+  const u=new URL(WORKER_URL);
+  u.searchParams.set("resource",endpoint);
+  Object.entries(params).forEach(([k,v])=>u.searchParams.set(k,v));
   const r=await fetch(u);
   const d=await r.json();
-  if(!r.ok) throw Error(d.error?.message||"YouTube API request failed");
+  if(!r.ok) throw Error(d.error?.message||d.error||"YouTube API request failed");
   return d;
 }
 
@@ -105,15 +106,14 @@ function renderBatches(found){
 }
 
 async function extract(){
-  const key=document.getElementById("key").value.trim();
   const id=getId(document.getElementById("video").value);
   const status=document.getElementById("status");
   const output=document.getElementById("handles");
   const missing=document.getElementById("missing");
   const button=document.getElementById("extractBtn");
 
-  if(!key||!id){
-    status.textContent="Enter your API key and a valid video URL.";
+  if(!id){
+    status.textContent="Enter a valid YouTube video URL.";
     return;
   }
 
@@ -130,10 +130,10 @@ async function extract(){
   try{
     status.textContent="Identifying original channel...";
 
-    const videoData=await request("videos",{
+    const videoData=await request("videos.list",{
       part:"snippet",
       id:id
-    },key);
+    });
 
     if(!videoData.items||!videoData.items.length){
       throw Error("Video not found or unavailable.");
@@ -145,12 +145,12 @@ async function extract(){
     let token="";
 
     do{
-      const d=await request("commentThreads",{
+      const d=await request("commentThreads.list",{
         part:"snippet",
         videoId:id,
         maxResults:100,
         ...(token?{pageToken:token}:{})
-      },key);
+      });
 
       for(const t of d.items||[]){
         top++;
@@ -166,12 +166,12 @@ async function extract(){
         do{
           if(!(t.snippet.totalReplyCount||0)) break;
 
-          const rd=await request("comments",{
+          const rd=await request("comments.list",{
             part:"snippet",
             parentId:t.id,
             maxResults:100,
             ...(rt?{pageToken:rt}:{})
-          },key);
+          });
 
           for(const reply of rd.items||[]){
             replies++;
@@ -199,10 +199,10 @@ async function extract(){
     for(let i=0;i<ids.length;i+=50){
       const batch=ids.slice(i,i+50);
 
-      const d=await request("channels",{
+      const d=await request("channels.list",{
         part:"snippet",
         id:batch.join(",")
-      },key);
+      });
 
       const returned=new Set();
 
